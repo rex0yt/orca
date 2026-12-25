@@ -12,10 +12,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2022, ver: 1 }
-          - { os: windows-2025, ver: 2 }
+          - { os: windows-2025, ver: 2, n: 1 }
+          - { os: windows-2025, ver: 2, n: 2 }
+          - { os: windows-2025, ver: 2, n: 3 }
+          - { os: windows-2025, ver: 2, n: 4 }
+          - { os: windows-2025, ver: 2, n: 5 }
+          - { os: windows-2025, ver: 2, n: 6 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 110
     defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v6
@@ -46,6 +50,7 @@ jobs:
           wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
           if ($LASTEXITCODE -ne 0) { throw "copy $LASTEXITCODE" }
       - name: Switch between Node and Bun
+        if: matrix.n == 1
         run: |
           $c = 'cd /root/x/lab; bad=0; for f in node bun bun; do echo "== start on $f"; timeout 400 /root/bin/node switch.mjs aot $f || bad=1; done; exit $bad'
           wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
@@ -53,8 +58,8 @@ jobs:
       - name: Speed and memory
         if: always()
         run: |
-          $c = 'cd /root/x/lab; SETTLE_MS=20000 timeout 1500 /root/bin/node perf.mjs 14 wsl.jsonl nodeA,nodeB,aot; cp wsl.jsonl "' + $env:M + '/"'
+          $c = 'cd /root/x/lab; JOB_N=${{ matrix.n }} timeout 5400 /root/bin/node perf.mjs 75 wsl.jsonl nodeA,nodeB,aot; cp wsl.jsonl "' + $env:M + '/"'
           wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
       - if: always()
         uses: actions/upload-artifact@v7
-        with: { name: 'wsl-${{ matrix.ver }}', path: wsl.jsonl, retention-days: 7 }
+        with: { name: 'wsl-${{ matrix.n }}', path: wsl.jsonl, retention-days: 7 }

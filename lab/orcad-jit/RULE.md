@@ -45,3 +45,7 @@ Main now has a typed xterm and a single loop for plain output, so the no-JIT ser
 
 - Run 4 (596 rounds, x64): `aot` passed on every row, 51 MB against 278 / 281 MB.
 - arm64: same arms, margins and statistics on GitHub's arm64 machines. `aot` is the only candidate, so this one run decides for arm64.
+
+## WSL 2 (x64), before the first deciding run
+
+A 17-round trial could not resolve anything. The deciding run uses the same arms (`nodeA`, `nodeB`, `aot`), margins and statistics, on six Windows machines running WSL 2, with the x64 builds that passed on Linux.
