@@ -1,0 +1,22 @@
+# SCRATCH, never merged: the vendored xterm must build to the same bytes on every OS
+name: scratch xterm bytes
+on:
+  push:
+    branches: [nwparker/scratch-xterm-bytes2]
+permissions:
+  contents: read
+jobs:
+  bytes:
+    strategy: { fail-fast: false, matrix: { os: [macos-15, windows-2025, ubuntu-24.04-arm] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/install-node-dependencies
+      - run: |
+          cd src/packages/xterm && pnpm run build && sed -i.bak 's/\r$//' expected.sha
+          (command -v sha256sum >/dev/null && sha256sum -c expected.sha || shasum -a 256 -c expected.sha) | tee r.txt | grep -v ': OK$' || true
+          echo "ok $(grep -c ': OK$' r.txt) of $(wc -l < expected.sha)"
+          test "$(grep -c ': OK$' r.txt)" -eq "$(wc -l < expected.sha)"
