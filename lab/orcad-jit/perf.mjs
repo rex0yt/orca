@@ -25,6 +25,8 @@ const ARMS = {
   aot: { slot: 'aot' },
   aotsmol: { slot: 'aot', env: MEM },
   order: { slot: 'order' },
+  gc1: { slot: 'aot', env: { BUN_JSC_numberOfGCMarkers: '1' } },
+  noconc: { slot: 'aot', env: { BUN_JSC_useConcurrentGC: '0' } },
   nopurge: { slot: 'aot', env: { MIMALLOC_PURGE_DELAY: '-1' } },
   ordernp: { slot: 'order', env: { MIMALLOC_PURGE_DELAY: '-1' } },
   nodisk: { slot: 'nodisk' },
@@ -161,6 +163,27 @@ async function boot(v) {
     rpc,
     pair,
     cpu: () => [stat(c.pid), stat(daemon)],
+    // [ran, waited for a core] in ms: server main thread, its other threads, daemon main thread
+    sched: () => {
+      const t = (p, id) =>
+        readFileSync(`/proc/${p}/task/${id}/schedstat`, 'utf8')
+          .split(' ')
+          .slice(0, 2)
+          .map((n) => n / 1e6)
+      const rest = [0, 0]
+      for (const id of readdirSync(`/proc/${c.pid}/task`)) {
+        if (+id !== c.pid) {
+          try {
+            t(c.pid, id).forEach((n, i) => (rest[i] += n))
+          } catch {}
+        }
+      }
+      try {
+        return [...t(c.pid, c.pid), ...rest, ...t(daemon, daemon)]
+      } catch {
+        return [0, 0, 0, 0, 0, 0]
+      }
+    },
     flt: () => {
       const f = readFileSync(`/proc/${c.pid}/stat`, 'utf8').split(') ')[1].split(' ')
       return [+f[7], +f[11] * 10, +f[12] * 10]
@@ -410,6 +433,7 @@ try {
         const x = S[v],
           c0 = x.cpu(),
           f0 = x.flt(),
+          s0 = x.sched(),
           t0 = performance.now()
         x.fr = {}
         let res
@@ -446,10 +470,11 @@ try {
         void rec
         await sleep(rec.length ? 5000 : 150)
         const c1 = x.cpu(),
-          f1 = x.flt()
+          f1 = x.flt(),
+          s1 = x.sched()
         appendFileSync(
           OUT,
-          `${JSON.stringify({ job: process.env.JOB_N ?? '0', r, op, v, ...res, cpu: c1[0] - c0[0], dcpu: c1[1] - c0[1], ms: Math.round(performance.now() - t0), fr: x.fr, flt: f1.map((q, i) => q - f0[i]), pd: x.pd() })}\n`
+          `${JSON.stringify({ job: process.env.JOB_N ?? '0', r, op, v, ...res, cpu: c1[0] - c0[0], dcpu: c1[1] - c0[1], ms: Math.round(performance.now() - t0), fr: x.fr, sched: s1.map((q, i) => Math.round(q - s0[i])), flt: f1.map((q, i) => q - f0[i]), pd: x.pd() })}\n`
         )
       }
     }

@@ -64,3 +64,8 @@ Main now has a typed xterm and a single loop for plain output, so the no-JIT ser
 - WSL 2 (583 rounds, x64 build without the keyword change): `aot` FAILED. Typing in a flood p95 +2.74 ms, Ctrl+C p95 +3.63 ms. Typing p50 was also not resolved between the two Node servers.
 - Lead: in a flood `aot` takes 4-6 times as many memory faults as Node, which cost more inside a virtual machine. `MIMALLOC_PURGE_DELAY=-1` removes them on a desktop, without a speed change there.
 - Screen, arms `nodeA`, `nodeB`, `aot` (with the keyword change), `nopurge`, `order` (code laid out from a recorded flood), `ordernp` (both). It may only choose one arm. That arm must pass a separate run with `nodeA` and `nodeB`, on WSL 2 and again on x64 and arm64 Linux if it differs from what passed there.
+
+## After the WSL 2 screen: diagnosis only
+
+- Screen (354 rounds): no variant passed. Fewer memory faults or a different code layout did not fix typing.
+- Diagnosis run, `nodeA`, `nodeB`, `aot`, `nopurge`: jobs 1-3 as before, jobs 4-6 with the test driver on its own core, as in the Linux runs. It also records time spent waiting for a core. It decides nothing and cannot pass an arm.
