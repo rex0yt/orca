@@ -58,3 +58,9 @@ Main now has a typed xterm and a single loop for plain output, so the no-JIT ser
 - 670 rounds: `aot` is faster than Node on every gated row, but 10 MB plain output is **not resolved**. `nodeB` was 14.6 ms (1.6%) faster than the identical `nodeA`, interval -20.0 to -9.0. Under condition 1 this is not a pass.
 - The gap differs per machine (+10 to -52 ms), so it looks like chance differences between server processes.
 - Doubling, allowed once: six more machines (jobs 7-12), the same binaries, the same 75 minutes. All 12 jobs are pooled in one `gate.py` call with nothing changed or left out. That pooled result decides. If any row is still not resolved, arm64 is "not proven" and does not ship from this data.
+
+## After the WSL 2 run, before the WSL 2 variant screen
+
+- WSL 2 (583 rounds, x64 build without the keyword change): `aot` FAILED. Typing in a flood p95 +2.74 ms, Ctrl+C p95 +3.63 ms. Typing p50 was also not resolved between the two Node servers.
+- Lead: in a flood `aot` takes 4-6 times as many memory faults as Node, which cost more inside a virtual machine. `MIMALLOC_PURGE_DELAY=-1` removes them on a desktop, without a speed change there.
+- Screen, arms `nodeA`, `nodeB`, `aot` (with the keyword change), `nopurge`, `order` (code laid out from a recorded flood), `ordernp` (both). It may only choose one arm. That arm must pass a separate run with `nodeA` and `nodeB`, on WSL 2 and again on x64 and arm64 Linux if it differs from what passed there.

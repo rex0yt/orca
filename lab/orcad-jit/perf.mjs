@@ -25,6 +25,8 @@ const ARMS = {
   aot: { slot: 'aot' },
   aotsmol: { slot: 'aot', env: MEM },
   order: { slot: 'order' },
+  nopurge: { slot: 'aot', env: { MIMALLOC_PURGE_DELAY: '-1' } },
+  ordernp: { slot: 'order', env: { MIMALLOC_PURGE_DELAY: '-1' } },
   nodisk: { slot: 'nodisk' },
   nomin: { slot: 'nomin' },
   record: { slot: 'record', env: { BUN_AOT_ORDER_OUT: join(W, 'flood.order') } },
@@ -159,6 +161,10 @@ async function boot(v) {
     rpc,
     pair,
     cpu: () => [stat(c.pid), stat(daemon)],
+    flt: () => {
+      const f = readFileSync(`/proc/${c.pid}/stat`, 'utf8').split(') ')[1].split(' ')
+      return [+f[7], +f[11] * 10, +f[12] * 10]
+    },
     pd: () =>
       +/^Private_Dirty:\s+(\d+)/m.exec(readFileSync(`/proc/${c.pid}/smaps_rollup`, 'utf8'))[1]
   })
@@ -377,7 +383,22 @@ if (process.env.ONLY) {
 let code = 0
 try {
   for (const v of V) {
-    await boot(v)
+    const t = Date.now()
+    const x = await boot(v)
+    if (process.env.MEMTIME) {
+      const f = () => {
+        const m = readFileSync(`/proc/${x.c.pid}/smaps_rollup`, 'utf8')
+        const g = (k) => Math.round(+new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(m)[1] / 1000)
+        return `${g('Private_Dirty')} private, ${g('Pss')} pss, ${g('Rss')} rss`
+      }
+      for (const at of [4, 8, 15, 30, 45, 60, 90, 120]) {
+        await sleep(Math.max(0, at * 1000 - (Date.now() - t)))
+        console.log(process.arch, v, `${at}s`, f())
+      }
+    }
+  }
+  if (process.env.MEMTIME) {
+    throw new Error('memory only')
   }
   await sleep(+(process.env.SETTLE_MS ?? 45000))
   let r = 0
@@ -388,6 +409,7 @@ try {
         .map((q) => q[1])) {
         const x = S[v],
           c0 = x.cpu(),
+          f0 = x.flt(),
           t0 = performance.now()
         x.fr = {}
         let res
@@ -423,10 +445,11 @@ try {
         }
         void rec
         await sleep(rec.length ? 5000 : 150)
-        const c1 = x.cpu()
+        const c1 = x.cpu(),
+          f1 = x.flt()
         appendFileSync(
           OUT,
-          `${JSON.stringify({ job: process.env.JOB_N ?? '0', r, op, v, ...res, cpu: c1[0] - c0[0], dcpu: c1[1] - c0[1], ms: Math.round(performance.now() - t0), fr: x.fr, ...(op === 'ctrlC' ? { pd: x.pd() } : {}) })}\n`
+          `${JSON.stringify({ job: process.env.JOB_N ?? '0', r, op, v, ...res, cpu: c1[0] - c0[0], dcpu: c1[1] - c0[1], ms: Math.round(performance.now() - t0), fr: x.fr, flt: f1.map((q, i) => q - f0[i]), pd: x.pd() })}\n`
         )
       }
     }

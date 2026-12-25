@@ -1,54 +1,114 @@
-# SCRATCH, never merged: paired server latency measurement on synthetic data
-name: scratch bun server arm fix
+# SCRATCH, never merged: AOT server variants inside WSL 2
+name: scratch server wsl variants
 on:
   push:
-    branches: [nwparker/scratch-bun-server-arm-fix]
+    branches: [nwparker/scratch-bun-server-wsl2]
 permissions:
   contents: read
   actions: read
-concurrency:
-  group: scratch-bun-server-arm-fix
-  cancel-in-progress: true
 env:
   ORCA_BACKGROUND_LAUNCH: '1'
   ORCA_TELEMETRY_DISABLED: '1'
   DO_NOT_TRACK: '1'
 jobs:
-  rounds:
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 100
-    strategy: { fail-fast: false, matrix: { n: [7, 8, 9, 10, 11, 12] } }
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
-        with: { persist-credentials: false, sparse-checkout: lab }
-      - uses: actions/setup-node@v6
-        with: { node-version: 24 }
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/install-node-dependencies
+      - run: rustup target add x86_64-unknown-linux-musl
+      - run: node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/prebuilds/build-orcad-prebuilds.mjs --slot=linux-x64-glibc
+      - uses: ./.github/actions/build-mobile-web-bundle
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with: { bun-version-file: config/.bun-version, no-cache: true }
+      - name: Build native helpers
+        run: |
+          set -euo pipefail
+          f() { node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$(git ls-files "*/$1" | head -1)" "${@:2}"; }
+          f build-orca-terminal-host.mjs --glibc-floor=server
+          f build-orca-sidecar.mjs --glibc-floor=server
+          f build-journal-file-lock.mjs
+          f build-provider-exec.mjs --target linux-x64-glibc --host-compiler
+      - name: Build the Node tarball and the variants
+        run: |
+          set -euo pipefail
+          n() { node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON "$@"; }
+          pnpm build:orcad-template --targets linux-x64-glibc
+          n "$(git ls-files '*/pack-orcad-server-artifact.mjs')" --template out/orcad-template --target linux-x64-glibc --expected-runtime node --out-dir out/orca-server
+          D=config/scripts/orcad-distribution/server-bundle; B=$D/build-orcad-bun.mjs
+          b() { n "$1" --target linux-x64-glibc --aot --out-dir "out/orcad-$2" "${@:3}"; ls -la "out/orcad-$2/orcad"; }
+          sed "/^  '--minify',$/d" $B > $D/lab-nomin.mjs; ! cmp -s $B $D/lab-nomin.mjs
+          sed 's/(aotOrderConfig.useAotOrder ? \[.*\] : \[\])/["--aot-record-order"]/' $B > $D/lab-record.mjs; ! cmp -s $B $D/lab-record.mjs
+          b $B aot
+          b $D/lab-nomin.mjs nomin
+          b $D/lab-record.mjs record
+          KS="aot nomin record" bash lab/orcad-jit/slots.sh "$HOME/lab"
+          (cd ~/lab && SETTLE_MS=3000 EXIT_MS=20000 timeout 600 node perf.mjs 3 rec.jsonl record && head -c 300 flood.order && wc -l flood.order)
+          O=$D/orcad-aot.order; wc -l $O
+          node -e "import('./config/scripts/desktop-build/bun-aot-order-file.mjs').then(m=>console.log(m.mergePortableAotOrderFiles([process.env.HOME+'/lab/flood.order','$O'],'$O')))"
+          wc -l $O; cp $O ~/lab/merged.order
+          b $B order
+          KS=order bash lab/orcad-jit/slots.sh "$HOME/lab"
+          rm -rf ~/lab/slots/record ~/lab/runs
+      - name: Named profiles
+        run: |
+          cd ~/lab; for v in profbun profnode; do ONLY=typingFlood SETTLE_MS=5000 EXIT_MS=15000 timeout 600 node perf.mjs 1.5 $v.jsonl $v || true; done
+          ls -la prof-bun prof-node; mkdir -p ~/prof; mv prof-* ~/prof/; cp merged.order flood.order ~/prof/; rm -rf runs
+      - uses: actions/upload-artifact@v7
+        with: { name: prof, path: ~/prof, retention-days: 7 }
+      - run: tar -C "$HOME" --zstd -cf "$HOME/lab.tar.zst" lab && ls -la "$HOME/lab.tar.zst"
+      - uses: actions/upload-artifact@v7
+        with: { name: lab, path: ~/lab.tar.zst, compression-level: 0, retention-days: 7 }
+  wsl:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-2025, ver: 2, n: 1 }
+          - { os: windows-2025, ver: 2, n: 2 }
+          - { os: windows-2025, ver: 2, n: 3 }
+          - { os: windows-2025, ver: 2, n: 4 }
+          - { os: windows-2025, ver: 2, n: 5 }
+          - { os: windows-2025, ver: 2, n: 6 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 110
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v6
+        with: { persist-credentials: false, sparse-checkout: "lab\n.github" }
       - uses: actions/download-artifact@v8
-        with: { name: lab, path: ~/dl, run-id: '51820650688', github-token: '${{ github.token }}' }
-      - run: tar -C "$HOME" --zstd -xf ~/dl/lab.tar.zst && cp lab/orcad-jit/*.mjs ~/lab/ && lscpu | head -20 && free -m
-      - name: Measure
-        env: { JOB_N: '${{ matrix.n }}' }
-        run: cd ~/lab && timeout 5400 taskset -c 3 node perf.mjs 75 "result-$JOB_N.jsonl" nodeA,nodeB,aot
+        with: { name: lab, path: dl }
+      - if: matrix.ver == 1
+        uses: ./.github/actions/setup-wsl-test-runtime
+      - if: matrix.ver == 2
+        run: |
+          wsl.exe --version; wsl.exe --status
+          $r = Join-Path $env:RUNNER_TEMP 'noble.tar.gz'
+          Invoke-WebRequest 'https://releases.ubuntu.com/24.04.4/ubuntu-24.04.4-wsl-amd64.wsl' -OutFile $r
+          if ((Get-FileHash $r -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9b2f7730dc68227dd04a9f3e5eab86ad85caf556b8606ad94f1f29ff5c4fd3f5') { throw 'checksum' }
+          wsl.exe --import Ubuntu (Join-Path $env:RUNNER_TEMP 'u') $r --version 2
+          if ($LASTEXITCODE -ne 0) { throw "import $LASTEXITCODE" }
+          wsl.exe -d Ubuntu -u root --exec uname -a
+          if ($LASTEXITCODE -ne 0) { throw "start $LASTEXITCODE" }
+          wsl.exe -d Ubuntu -u root --exec /usr/bin/apt-get update
+          wsl.exe -d Ubuntu -u root --exec /usr/bin/apt-get install --yes git curl xz-utils zstd
+      - name: Copy the builds in
+        run: |
+          $env:WSLENV = ''
+          $p = (Get-Location).Path.Replace('\', '/').ToLower()
+          $m = '/mnt/' + $p.Substring(0, 1) + (Get-Location).Path.Replace('\', '/').Substring(2)
+          "M=$m" >> $env:GITHUB_ENV
+          $c = "set -e; apt-get install -y -qq zstd >/dev/null; mkdir -p /root/x; tar -C /root/x --zstd -xf '$m/dl/lab.tar.zst'; cp '$m'/lab/orcad-jit/*.mjs /root/x/lab/; sed -i 's/\r//' /root/x/lab/*.mjs; mkdir -p /root/bin; ln -sf /root/x/lab/slots/aot/runtimes/node-*/bin/node /root/bin/node; /root/bin/node --version; uname -a"
+          wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
+          if ($LASTEXITCODE -ne 0) { throw "copy $LASTEXITCODE" }
+      - name: Speed and memory
+        if: always()
+        run: |
+          $c = 'cd /root/x/lab; JOB_N=${{ matrix.n }} ONLY=typingFlood,ctrlC,bulk,colour timeout 5400 /root/bin/node perf.mjs 80 wsl.jsonl nodeA,nodeB,aot,nopurge,order,ordernp; cp wsl.jsonl "' + $env:M + '/"'
+          wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
       - if: always()
         uses: actions/upload-artifact@v7
-        with: { name: 'result-${{ matrix.n }}', path: '~/lab/result-*.jsonl', retention-days: 14 }
-  gate:
-    needs: rounds
-    if: always() && needs.rounds.result != 'skipped'
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v6
-        with: { persist-credentials: false, sparse-checkout: lab }
-      - uses: actions/download-artifact@v8
-        with: { pattern: result-*, path: res, merge-multiple: true }
-      - uses: actions/download-artifact@v8
-        with:
-          {
-            pattern: result-*,
-            path: res,
-            merge-multiple: true,
-            run-id: '51820650688',
-            github-token: '${{ github.token }}'
-          }
-      - run: python3 lab/orcad-jit/gate.py res/*.jsonl
+        with: { name: 'wsl-${{ matrix.n }}', path: wsl.jsonl, retention-days: 7 }
