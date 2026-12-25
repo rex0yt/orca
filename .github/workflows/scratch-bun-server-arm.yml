@@ -1,36 +1,60 @@
-# SCRATCH, never merged: server memory over the first two minutes
-name: scratch server memtime
+# SCRATCH, never merged: the AOT server inside WSL
+name: scratch server wsl
 on:
   push:
-    branches: [nwparker/scratch-bun-server-memtime]
+    branches: [nwparker/scratch-bun-server-wsl]
 permissions:
   contents: read
   actions: read
-env:
-  ORCA_BACKGROUND_LAUNCH: '1'
-  ORCA_TELEMETRY_DISABLED: '1'
-  DO_NOT_TRACK: '1'
 jobs:
-  mem:
+  wsl:
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04-arm, run: 51804946712 }
-          - { os: ubuntu-24.04, run: 51792293831 }
+          - { os: windows-2022, ver: 1 }
+          - { os: windows-2025, ver: 2 }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
     steps:
       - uses: actions/checkout@v6
-        with: { persist-credentials: false, sparse-checkout: lab }
-      - uses: actions/setup-node@v6
-        with: { node-version: 24 }
+        with: { persist-credentials: false, sparse-checkout: "lab\n.github" }
       - uses: actions/download-artifact@v8
-        with:
-          {
-            name: lab,
-            path: ~/dl,
-            run-id: '${{ matrix.run }}',
-            github-token: '${{ github.token }}'
-          }
-      - run: tar -C "$HOME" --zstd -xf ~/dl/lab.tar.zst && cp lab/orcad-jit/*.mjs ~/lab/ && cd ~/lab && (MEMTIME=1 timeout 1000 node perf.mjs 10 m.jsonl nodeA,aot,nodeB,aotsmol | grep -E "private|FATAL")
+        with: { name: lab, path: dl, run-id: 51792293831, github-token: '${{ github.token }}' }
+      - if: matrix.ver == 1
+        uses: ./.github/actions/setup-wsl-test-runtime
+      - if: matrix.ver == 2
+        run: |
+          wsl.exe --version; wsl.exe --status
+          $r = Join-Path $env:RUNNER_TEMP 'noble.tar.gz'
+          Invoke-WebRequest 'https://releases.ubuntu.com/24.04.4/ubuntu-24.04.4-wsl-amd64.wsl' -OutFile $r
+          if ((Get-FileHash $r -Algorithm SHA256).Hash.ToLowerInvariant() -ne '9b2f7730dc68227dd04a9f3e5eab86ad85caf556b8606ad94f1f29ff5c4fd3f5') { throw 'checksum' }
+          wsl.exe --import Ubuntu (Join-Path $env:RUNNER_TEMP 'u') $r --version 2
+          if ($LASTEXITCODE -ne 0) { throw "import $LASTEXITCODE" }
+          wsl.exe -d Ubuntu -u root --exec uname -a
+          if ($LASTEXITCODE -ne 0) { throw "start $LASTEXITCODE" }
+          wsl.exe -d Ubuntu -u root --exec /usr/bin/apt-get update
+          wsl.exe -d Ubuntu -u root --exec /usr/bin/apt-get install --yes git curl xz-utils zstd
+      - name: Copy the builds in
+        run: |
+          $env:WSLENV = ''
+          $p = (Get-Location).Path.Replace('\', '/').ToLower()
+          $m = '/mnt/' + $p.Substring(0, 1) + (Get-Location).Path.Replace('\', '/').Substring(2)
+          "M=$m" >> $env:GITHUB_ENV
+          $c = "set -e; apt-get install -y -qq zstd >/dev/null; mkdir -p /root/x; tar -C /root/x --zstd -xf '$m/dl/lab.tar.zst'; cp '$m'/lab/orcad-jit/*.mjs /root/x/lab/; sed -i 's/\r//' /root/x/lab/*.mjs; mkdir -p /root/bin; ln -sf /root/x/lab/slots/aot/runtimes/node-*/bin/node /root/bin/node; /root/bin/node --version; uname -a"
+          wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
+          if ($LASTEXITCODE -ne 0) { throw "copy $LASTEXITCODE" }
+      - name: Switch between Node and Bun
+        run: |
+          $c = 'cd /root/x/lab; bad=0; for f in node bun bun; do echo "== start on $f"; timeout 400 /root/bin/node switch.mjs aot $f || bad=1; done; exit $bad'
+          wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
+          if ($LASTEXITCODE -ne 0) { throw "switch $LASTEXITCODE" }
+      - name: Speed and memory
+        if: always()
+        run: |
+          $c = 'cd /root/x/lab; SETTLE_MS=20000 timeout 1500 /root/bin/node perf.mjs 14 wsl.jsonl nodeA,nodeB,aot; cp wsl.jsonl "' + $env:M + '/"'
+          wsl.exe -d Ubuntu -u root --exec /bin/bash -c $c
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with: { name: 'wsl-${{ matrix.ver }}', path: wsl.jsonl, retention-days: 7 }
