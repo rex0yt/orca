@@ -377,7 +377,22 @@ if (process.env.ONLY) {
 let code = 0
 try {
   for (const v of V) {
-    await boot(v)
+    const t = Date.now()
+    const x = await boot(v)
+    if (process.env.MEMTIME) {
+      const f = () => {
+        const m = readFileSync(`/proc/${x.c.pid}/smaps_rollup`, 'utf8')
+        const g = (k) => Math.round(+new RegExp(`^${k}:\\s+(\\d+)`, 'm').exec(m)[1] / 1000)
+        return `${g('Private_Dirty')} private, ${g('Pss')} pss, ${g('Rss')} rss`
+      }
+      for (const at of [4, 8, 15, 30, 45, 60, 90, 120]) {
+        await sleep(Math.max(0, at * 1000 - (Date.now() - t)))
+        console.log(process.arch, v, `${at}s`, f())
+      }
+    }
+  }
+  if (process.env.MEMTIME) {
+    throw new Error('memory only')
   }
   await sleep(+(process.env.SETTLE_MS ?? 45000))
   let r = 0
