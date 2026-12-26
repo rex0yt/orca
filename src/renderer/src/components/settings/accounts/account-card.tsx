@@ -153,6 +153,12 @@ export function AccountCard({
                     data-account-card-primary=""
                     className="h-auto min-w-0 max-w-full justify-start justify-self-start align-top whitespace-normal text-left"
                     aria-label={`${t('accounts.directory.details', 'Details')} · ${identity}`}
+                    // Enter that saved a rename can still be held when focus lands here.
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && event.repeat) {
+                        event.preventDefault()
+                      }
+                    }}
                   >
                     {name}
                   </Button>
